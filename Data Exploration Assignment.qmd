@@ -1,0 +1,95 @@
+---
+title: "Data Exploration Assignment"
+author: "Boomie Tran"
+format: docx
+editor: visual
+---
+
+## Quarto
+
+Quarto enables you to weave together content and executable code into a finished document. To learn more about Quarto see <https://quarto.org>.
+
+## Running Code
+
+When you click the **Render** button a document will be generated that includes both content and the output of embedded code. You can embed code like this:
+
+1.  **Research Question:**
+
+    *Do higher temperatures causally affect weekly sales?*
+
+    To address this question, I analyze weekly sales data from 45 Walmart stores between 2010 and 2012. I begin by examining the raw relationship between temperature and sales and then estimate a causal model using fixed effects to account for confounding factors such as seasonality and store specific characteristics.
+
+2.  **Data Preparation:**
+
+```{r}
+library(tidyverse)
+library(lubridate)
+library(fixest)
+```
+
+```{r}
+w <- read_csv("Walmart_Sales.csv", show_col_types = FALSE) %>%
+  mutate(
+    Date = dmy(Date),
+    Store = factor(Store),
+    Holiday_Flag = as.integer(Holiday_Flag),
+    ln_sales = log(Weekly_Sales)) %>%
+  arrange(Store, Date)
+```
+
+The Date variable is stored in DD-MM-YYYY format and is converted to a proper date using lubricate::dmy(). Weekly sales are logged so that regression coefficients can be interpreted as approxiate percentage changes.
+
+3.  **Descriptive Analysis:**
+
+    Before estimating a causal model, I examine the raw relationship between temperature and sales.
+
+```{r}
+ggplot(w, aes(x = Temperature, y = ln_sales)) +
+  geom_point(alpha = 0.15) +
+  geom_smooth(method = "lm") +
+  labs(
+    title = "Log Weekly Sales vs Temperature (Raw)",
+    subtitle = "Seasonality and time trends likely confound this relationship",
+    x = "Temperature (F)",
+    y = "log(Weekly Sales)")
+
+```
+
+Figure 1 plots log weekly sales against temperature without any controls. The fitted line suggests a weak negative relationship between temperature and sales. However, this relationship is unlikely to be causal. Both temperature and sales exhibit strong seasonal patterns and time trends, and different stores operate in very different climates. As a result, this raw relationship likely reflects confounding by seasonality, holidays, and store-level differences rather than a true causal effect of temperature. This motivates the use of store and time fixed effects in the regression analysis.
+
+4.  **Regression:**
+
+```{r}
+m1 <- feols(ln_sales ~ Temperature | Store + Date,
+  data = w,
+  vcov = ~Store)
+
+etable(m1)
+```
+
+I estimate the causal effect of temperature on weekly sales using a two-way fixed effects model with store and week fixed effects, clustering standard errors at the store level. This specification compares each store to itself over time while controlling for seasonality, holidays, and national shocks. The estimated coefficient on temperature is 0.0019 (SE = 0.0004), implying that a one-degree Fahrenheit increase in temperature raises weekly sales by approximately 0.19 percent. This corresponds to roughly a 1.9 percent increase in sales for a ten-degree increase in temperature. While the raw relationship between temperature and sales appears weakly negative, the fixed effects model reveals a positive within-store effect, suggesting that the raw correlation was driven by seasonal confounding. Although statistically significant, temperature explains a relatively small share of within-store variation in sales, indicating that temperature has a modest but measurable impact on weekly sales.
+
+5.  **Robustness Check: Holiday Effects**
+
+    One concern is that the estimated temperature effect may be driven by holiday related demand, as major holidays occur at specific times of the year and are associated with high sales. To address this, I conduct a robustness check that explicitly controls for holiday weeks.
+
+    Because holiday timing is perfectly collinear with week fixed effects, I replace date fixed effects with month-year fixed effects, which still control for broad seasonality while allowing holiday variation within months.
+
+```{r}
+w <- w %>%
+  mutate(month_year = floor_date(Date, "month"))
+
+m_base <- feols(ln_sales ~ Temperature | Store + month_year, data = w, vcov = ~Store)
+
+m_holiday <- feols(ln_sales ~ Temperature + Holiday_Flag | Store + month_year, data = w, vcov = ~Store)
+
+etable(m_base, m_holiday)
+```
+
+The estimated effect of temperature remains positive and similar in magnitude after including the holiday indicator, indicating that the main result is not driven by holiday-related demand fluctuations. Holiday weeks are associated with higher sales, as expected.
+
+6.  **Conclusion:**
+
+    Using weekly data from Walmart stores, I estimate the short-run causal effect of temperature on sales by comparing each store to itself over time while controlling for seasonality and common shocks. I find that higher temperatures are associated with a statistically significant but economically modest increase in weekly sales. This result is robust to explicitly controlling for holiday weeks.
+
+    Overall, these findings suggest that short-run temperature fluctuations are unlikely to meaningfully harm Walmart sales on average. While temperature has a measurable effect on sales, it is small relative to other factors such as seasonality and holidays.
